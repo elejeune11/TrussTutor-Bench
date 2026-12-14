@@ -12,6 +12,7 @@ sys.path.append(str(PROJECT_ROOT / "src"))
 
 # Import the modules
 from trusstutor_bench.task_to_prompt import task_to_prompt_all
+from verify_tasks import tasks_pass_verification
 from llm_api.run_gemini_client import run_gemini
 from trusstutor_bench.evaluate_outputs import evaluate_outputs_minimal
 from llm_api.run_anthropic_client import run_anthropic
@@ -150,6 +151,9 @@ def main():
     print("\n--- Step 1: Generating Prompts from Tasks ---")
     if not tasks_dir.exists():
         print(f"[ERROR] Tasks directory not found at {tasks_dir}")
+        return
+    if not tasks_pass_verification(str(tasks_dir)):
+        print("[ERROR] Fix the failing tasks above first. No API call was made.")
         return
 
     if args.skip_prompt_generation:

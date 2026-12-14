@@ -105,3 +105,101 @@ def render_trace_step(step_index: int, trace_entry: dict, unit: str = "") -> str
         lines.extend(formatted_results)
 
     return "\n".join(lines)
+
+
+# Answer fields that the steps of the student's work already state.
+STATED_BY_STEPS = {"units", "member_forces", "reactions", "global_reactions"}
+
+
+def _answer_value_text(value) -> str:
+    """
+    Writes one value of a final answer. Raises ValueError for a type that cannot be written.
+
+    Args:
+        value: Number, string, list or dictionary from the task's answer.
+
+    Returns:
+        str: The value as text.
+    """
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:.2f}"
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, dict) and "magnitude" in value:
+        text = _answer_value_text(value["magnitude"])
+        return f"{text} ({value['state']})" if "state" in value else text
+    if isinstance(value, dict):
+        return "; ".join(f"{key}: {_answer_value_text(item)}" for key, item in value.items()) or "none"
+    if isinstance(value, list):
+        return ", ".join(_answer_value_text(item) for item in value) or "none"
+    raise ValueError(f"cannot write a value of type {type(value).__name__}")
+
+
+def _amount_text(value) -> str:
+    """
+    Writes a force or mass with two decimals; a symbolic expression is written as it is.
+
+    Args:
+        value: Number or expression string from the task's answer.
+
+    Returns:
+        str: The value as text.
+    """
+    return f"{value:.2f}" if isinstance(value, (int, float)) else _answer_value_text(value)
+
+
+def render_final_answer(step_number: int, answer: dict):
+    """
+    Writes the closing step of the student's work, for answers the earlier steps do not state.
+    Raises ValueError if a field cannot be written.
+
+    Args:
+        step_number (int): Number of the new step.
+        answer (dict): The task's extracted answer.
+
+    Returns:
+        str | None: Markdown block, or None if the steps already state the whole answer.
+    """
+    asked = [key for key in answer if key not in STATED_BY_STEPS]
+    if not asked:
+        return None
+
+    unit = answer.get("units", "")
+    capacity = [key for key in asked if key.startswith("max_allowable_")]
+    largest = {"max_compression_magnitude": "compressive", "max_tension_magnitude": "tensile"}
+
+    if capacity and set(asked) == {capacity[0], "controlling_member", "controlling_state"}:
+        how = "Compared the member forces with the allowable limits."
+        value = answer[capacity[0]]
+        members = answer["controlling_member"]
+        members = members if isinstance(members, str) else ", ".join(members)
+        state = answer["controlling_state"]
+        quantity = "mass" if unit == "kg" else "load"
+        lines = [f"Maximum allowable {quantity} = {_amount_text(value)} {unit}"]
+        if isinstance(value, (int, float)) and abs(value) < 0.005:
+            lines.append("The limits are already exceeded with no added load, "
+                         f"for example in member {members} ({state})")
+        else:
+            lines.append(f"Controlling member(s): {members} ({state})")
+    elif set(asked) <= set(largest):
+        how = "Read the largest values from the member forces above."
+        lines = [f"Largest {word} force = {_amount_text(answer[key])} {unit}"
+                 for key, word in largest.items() if key in answer]
+    else:
+        how = "Collected the requested results."
+        lines = []
+        for key in asked:
+            try:
+                text = _answer_value_text(answer[key])
+            except ValueError as error:
+                raise ValueError(f"field '{key}': {error}") from error
+            lines.append(f"{key[0].upper()}{key[1:].replace('_', ' ')} = {text}")
+        if unit:
+            lines.append(f"Units: {unit}")
+
+    bullets = [f"*   {line}" for line in lines]
+    return "\n".join([f"**Step {step_number}: Final Answer**", how] + bullets)

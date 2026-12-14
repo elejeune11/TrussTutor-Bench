@@ -161,7 +161,7 @@ def draw_intact_element(ax, x1: float, y1: float, x2: float, y2: float):
 
 def safe_float(raw_val, subs_dict: dict = None) -> float:
     """
-    Substitutes known values and sets any remaining symbols to 1.0, only for drawing.
+    Substitutes known values, matched by symbol name, and sets any remaining symbols to 1.0, only for drawing.
 
     Args:
         raw_val: Number, string or SymPy expression.
@@ -172,6 +172,10 @@ def safe_float(raw_val, subs_dict: dict = None) -> float:
     """
     subs_dict = subs_dict or {}
     expr = sp.sympify(raw_val)
+    # Match symbols by name, because Symbol('P', positive=True) != Symbol('P').
+    for sym in getattr(expr, 'free_symbols', []):
+        if sym.name in subs_dict:
+            expr = expr.subs(sym, subs_dict[sym.name])
     expr = expr.subs(subs_dict)
     for sym in getattr(expr, 'free_symbols', []):
         expr = expr.subs(sym, 1.0)
@@ -245,7 +249,29 @@ def aggregate_node_forces(state, node_id: str, subs_dict: dict = None) -> dict:
     return aggregated
 
 
-def generate_global_fbd(state, subs_dict: dict, filepath: str):
+def _force_label(name: str, value: str, labels: dict, key: tuple, direction: float = 1.0) -> str:
+    """
+    Returns "name = value", with the value replaced if `labels` has this force.
+
+    Args:
+        name (str): Force name as drawn, e.g. "$F_{AB}$".
+        value (str): Numeric value text.
+        labels (dict): None, or (kind, id) -> expression, None (name only) or, for reactions,
+            (text if drawn positive, text if drawn negative).
+        key (tuple): (kind, id) of this force.
+        direction (float): +1 or -1, the way a reaction arrow is drawn.
+
+    Returns:
+        str: The label.
+    """
+    if labels and key in labels:
+        value = labels[key]
+        if isinstance(value, tuple):
+            value = value[0] if direction > 0 else value[1]
+    return name if value is None else f"{name} = {value}"
+
+
+def generate_global_fbd(state, subs_dict: dict, filepath: str, labels: dict = None):
     """
     Draws the whole truss with each support replaced by its reaction forces, and saves it.
 
@@ -253,6 +279,7 @@ def generate_global_fbd(state, subs_dict: dict, filepath: str):
         state (TrussState): Solved state with reactions.
         subs_dict (dict): Numerical values for the symbols.
         filepath (str): Output image file.
+        labels (dict, optional): Expressions to show instead of numbers, from symbolic_labels().
     """
     loads_dict = getattr(state, 'loads', {})
     evaluated_nodes, evaluated_loads = evaluate_geometry(
@@ -288,7 +315,8 @@ def generate_global_fbd(state, subs_dict: dict, filepath: str):
         tail_x = nx - dx
         tail_y = ny - dy
 
-        draw_force_vector(ax, tail_x, tail_y, dx, dy, label=f"{mag:g}", color="#cc0000", label_loc="tail")
+        label = (labels or {}).get(("load", nid), f"{mag:g}")
+        draw_force_vector(ax, tail_x, tail_y, dx, dy, label=label, color="#cc0000", label_loc="tail")
 
     draw_nodes_layer(ax, evaluated_nodes)
 
@@ -312,7 +340,7 @@ def generate_global_fbd(state, subs_dict: dict, filepath: str):
 
                 tail_x = nx - dx
                 tail_y = ny
-                label = f"$R_{{{nid}x}}$ = {abs(val):.2f}"
+                label = _force_label(f"$R_{{{nid}x}}$", f"{abs(val):.2f}", labels, ("reaction", rx_key), direction)
 
                 draw_force_vector(ax, tail_x, tail_y, dx, 0.0, label, color="purple", label_loc="tail")
 
@@ -323,7 +351,7 @@ def generate_global_fbd(state, subs_dict: dict, filepath: str):
 
                 tail_x = nx
                 tail_y = ny - dy
-                label = f"$R_{{{nid}y}}$ = {abs(val):.2f}"
+                label = _force_label(f"$R_{{{nid}y}}$", f"{abs(val):.2f}", labels, ("reaction", ry_key), direction)
 
                 draw_force_vector(ax, tail_x, tail_y, 0.0, dy, label, color="purple", label_loc="tail")
 
@@ -332,7 +360,7 @@ def generate_global_fbd(state, subs_dict: dict, filepath: str):
     plt.close(fig)
 
 
-def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str):
+def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str, labels: dict = None):
     """
     Draws one isolated joint with its member stubs and all forces acting on it, and saves it.
 
@@ -341,6 +369,7 @@ def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str
         target_node_id (str): Joint to draw.
         subs_dict (dict): Numerical values for the symbols.
         filepath (str): Output image file.
+        labels (dict, optional): Expressions to show instead of numbers, from symbolic_labels().
     """
     loads_dict = getattr(state, 'loads', {})
     evaluated_nodes, evaluated_loads = evaluate_geometry(
@@ -379,7 +408,8 @@ def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str
         is_known = force["status"] == "known"
         if is_known:
             val = float(force["magnitude"])
-            label = f"$F_{{{target_node_id}{force['connected_node']}}}$ = {val:.2f}"
+            label = _force_label(f"$F_{{{target_node_id}{force['connected_node']}}}$", f"{val:.2f}",
+                                 labels, ("member", force["element_id"]))
             color = "blue"
         else:
             label = f"$F_{{{target_node_id}{force['connected_node']}}}$"
@@ -408,7 +438,8 @@ def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str
         tail_x = head_x - vdx
         tail_y = head_y - vdy
 
-        draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label=f"{mag:g}", color="#cc0000", label_loc="tail")
+        label = (labels or {}).get(("load", target_node_id), f"{mag:g}")
+        draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label=label, color="#cc0000", label_loc="tail")
 
     for rx in forces["support_reactions"]:
         val = rx["magnitude"]
@@ -428,7 +459,8 @@ def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str
         tail_x = head_x - vdx
         tail_y = head_y - vdy
 
-        label = f"$R_{{{target_node_id}{axis}}}$ = {abs(val):.2f}"
+        label = _force_label(f"$R_{{{target_node_id}{axis}}}$", f"{abs(val):.2f}", labels,
+                             ("reaction", rx["id"]), direction)
         draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label, color="purple", label_loc="tail")
 
     draw_fbd_node(ax, target_node_id, nx, ny)
@@ -441,7 +473,8 @@ def generate_node_fbd(state, target_node_id: str, subs_dict: dict, filepath: str
     plt.close(fig)
 
 
-def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, subs_dict: dict, filepath: str):
+def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, subs_dict: dict, filepath: str,
+                         labels: dict = None):
     """
     Draws the free body diagram of one side of a method-of-sections cut, and saves it.
     The kept side is the part of the truss connected to the target node once the cut
@@ -453,6 +486,7 @@ def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, sub
         target_fbd_node (str): A node on the side to draw.
         subs_dict (dict): Numerical values for the symbols.
         filepath (str): Output image file.
+        labels (dict, optional): Expressions to show instead of numbers, from symbolic_labels().
     """
     loads_dict = getattr(state, 'loads', {})
     evaluated_nodes, evaluated_loads = evaluate_geometry(
@@ -529,7 +563,7 @@ def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, sub
             is_known = hasattr(state, 'known_forces') and eid in state.known_forces
             if is_known:
                 val = safe_float(state.known_forces[eid], subs_dict)
-                label = f"$F_{{{eid}}}$ = {val:.2f}"
+                label = _force_label(f"$F_{{{eid}}}$", f"{val:.2f}", labels, ("member", eid))
                 color = "blue"
             else:
                 label = f"$F_{{{eid}}}$"
@@ -542,7 +576,8 @@ def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, sub
 
             draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label, color=color)
 
-    for kn in kept_nodes:
+    # Sorted, because the order of a set changes between runs and so would overlapping labels.
+    for kn in sorted(kept_nodes):
         forces = aggregate_node_forces(state, kn, subs_dict)
         nx, ny = evaluated_nodes[kn]
 
@@ -557,7 +592,8 @@ def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, sub
             vdx, vdy = ux * arrow_len, uy * arrow_len
             tail_x, tail_y = head_x - vdx, head_y - vdy
 
-            draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label=f"{mag:g}", color="#cc0000", label_loc="tail")
+            label = (labels or {}).get(("load", kn), f"{mag:g}")
+            draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label=label, color="#cc0000", label_loc="tail")
 
         for rx in forces["support_reactions"]:
             val, axis = rx["magnitude"], rx["axis"]
@@ -568,10 +604,10 @@ def generate_section_fbd(state, cut_element_ids: list, target_fbd_node: str, sub
             vdx, vdy = ux * arrow_len, uy * arrow_len
             tail_x, tail_y = head_x - vdx, head_y - vdy
 
-            label = f"$R_{{{kn}{axis}}}$ = {abs(val):.2f}"
+            label = _force_label(f"$R_{{{kn}{axis}}}$", f"{abs(val):.2f}", labels, ("reaction", rx["id"]), direction)
             draw_force_vector(ax, tail_x, tail_y, vdx, vdy, label, color="purple", label_loc="tail")
 
-    for kn in kept_nodes:
+    for kn in sorted(kept_nodes):
         nx, ny = evaluated_nodes[kn]
         draw_fbd_node(ax, kn, nx, ny)
 

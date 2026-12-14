@@ -88,6 +88,22 @@ def run_verification(target_directory: str):
         sys.exit(0)
 
 
+def tasks_pass_verification(target_directory: str) -> bool:
+    """
+    Runs run_verification and returns the result instead of exiting.
+
+    Args:
+        target_directory (str): Folder with the task files and a "figs" folder.
+
+    Returns:
+        bool: True if every task passes.
+    """
+    try:
+        run_verification(target_directory)
+    except SystemExit as stop:
+        return stop.code == 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Verifies the task templates of the TrussTutor benchmark."

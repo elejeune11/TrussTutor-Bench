@@ -8,6 +8,13 @@ from trusstutor_bench.task_to_prompt_formative import compile_formative_payload
 import json
 from trusstutor_bench.task_to_prompt_formative import task_to_prompt_formative_single
 from trusstutor_bench.task_to_prompt_formative import task_to_prompt_formative_all
+import re
+from dataclasses import replace
+from unittest.mock import patch
+from trusstutor_bench import draw_FBDs
+from trusstutor_bench.task_loader import TaskLoader
+
+TASKS_DIR = Path(__file__).parent.parent / "tasks"
 
 
 def test_get_formative_schema():
@@ -629,3 +636,31 @@ def test_get_trace_force_unit_plain_load_task_keeps_kn():
         {"D": (0, -1 * P)},
     )
     assert get_trace_force_unit(task) == "kN"
+
+
+@pytest.mark.parametrize("posture_type", ["posture_1", "posture_2", "posture_3"])
+def test_symbolic_task_diagrams_show_no_placeholder_numbers(tmp_path, posture_type):
+    """On a symbolic task (0003, unknown load P) the diagrams show expressions, like the step text."""
+    task = TaskLoader.load_directory(str(TASKS_DIR))["TRUSS_0003"]
+
+    with patch.object(draw_FBDs, "draw_force_vector") as draw:
+        compile_formative_payload(task, TASKS_DIR / "figs", tmp_path, posture_type)
+
+    labels = [call.kwargs["label"] if "label" in call.kwargs else call.args[5] for call in draw.call_args_list]
+    numbers = [label for label in labels
+               if re.fullmatch(r"(.*= )?-?\d+(\.\d+)?", label) and float(label.split("= ")[-1]) != 0]
+    assert numbers == []
+    assert "P" in labels
+
+
+def test_last_recipe_step_is_not_run_whatever_its_name(tmp_path):
+    """The answer extraction is skipped because it is the last step, not because of its name."""
+    task = TaskLoader.load_directory(str(TASKS_DIR))["TRUSS_0001"]
+
+    def my_answer(state):
+        raise AssertionError("the answer step must not run")
+
+    task = replace(task, solution_recipe={**task.solution_recipe, 4: {"function": my_answer, "inputs": {}}})
+    payload = compile_formative_payload(task, TASKS_DIR / "figs", tmp_path, "posture_2")
+
+    assert payload["ground_truth"]["is_work_correct"] is False

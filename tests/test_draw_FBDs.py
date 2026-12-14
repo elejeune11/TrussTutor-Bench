@@ -14,6 +14,13 @@ from trusstutor_bench.draw_FBDs import generate_node_fbd
 
 import importlib.util
 import pytest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import sympy as sp
+
+from trusstutor_bench import draw_FBDs
+from trusstutor_bench.draw_FBDs import safe_float
 
 
 def test_draw_fbd_node():
@@ -385,3 +392,23 @@ def test_generate_section_fbd_real_example():
     assert output_path.exists()
     assert output_path.stat().st_size > 0
     print(f"\nGenerated Section FBD ready for inspection: {output_path}")
+
+
+def test_safe_float_matches_symbols_by_name():
+    """A symbol declared positive=True still takes the value given for its name."""
+    P = sp.Symbol("P", positive=True)
+
+    assert safe_float(P / 2, {"P": 50.0}) == 25.0
+
+
+def test_section_fbd_draws_loads_in_node_order(tmp_path):
+    """The section diagram draws joint forces in node order, so its image does not change between runs."""
+    nodes = {n: (i, 0) for i, n in enumerate("ABCDEF")}
+    elements = [{"id": a + b, "nodes": (a, b)} for a, b in zip("ABCDE", "BCDEF")]
+    loads = {n: (0, -(i + 1)) for i, n in enumerate("ABCDEF")}
+    state = SimpleNamespace(nodes=nodes, elements=elements, loads=loads, global_reactions={}, known_forces={})
+
+    with patch.object(draw_FBDs, "draw_force_vector") as draw:
+        generate_section_fbd(state, [], "C", {}, tmp_path / "section.png")
+
+    assert [call.kwargs["label"] for call in draw.call_args_list] == ["1", "2", "3", "4", "5", "6"]

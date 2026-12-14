@@ -353,7 +353,7 @@ def evaluate_outputs_formative(prompts_dir: Path, outputs_dir: Path, target_post
     Args:
         prompts_dir (Path): Folder with the *_payload.json files.
         outputs_dir (Path): Folder with the *_response.json files.
-        target_posture (str): "posture_1", "posture_2" or "posture_3".
+        target_posture (str): "posture_1" to "posture_5".
         report_path (Path): Where the JSON report is saved.
 
     Returns:

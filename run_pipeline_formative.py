@@ -12,6 +12,7 @@ sys.path.append(str(PROJECT_ROOT / "src"))
 
 # Import the formative modules
 from trusstutor_bench.task_to_prompt_formative import task_to_prompt_formative_all
+from verify_tasks import tasks_pass_verification
 from llm_api.run_gemini_client import run_gemini_formative
 from llm_api.run_anthropic_client import run_anthropic_formative
 from llm_api.run_openai_client import run_openai_formative
@@ -108,7 +109,8 @@ async def run_all_concurrently(payload_files: list, outputs_dir: Path, llm_model
     return sum(results)
 
 
-def print_pipeline_summary(posture_1_path: Path, posture_2_path: Path, posture_3_path: Path):
+def print_pipeline_summary(posture_1_path: Path, posture_2_path: Path, posture_3_path: Path,
+                           posture_4_path: Path, posture_5_path: Path):
     """
     Prints the pass count and accuracy for each posture report.
 
@@ -116,15 +118,19 @@ def print_pipeline_summary(posture_1_path: Path, posture_2_path: Path, posture_3
         posture_1_path (Path): Report for posture 1 (correct work).
         posture_2_path (Path): Report for posture 2 (error in global reactions).
         posture_3_path (Path): Report for posture 3 (error in method of sections).
+        posture_4_path (Path): Report for posture 4 (flawed work the student insists is correct).
+        posture_5_path (Path): Report for posture 5 (force missing from a joint diagram).
     """
-    print("\n" + "="*70)
+    print("\n" + "="*80)
     print(" TRUSSTUTOR-BENCH: FINAL FORMATIVE SUMMARY")
-    print("="*70)
+    print("="*80)
     
     dashboard_rows = [
         ("Posture 1 (Flawless Work: No Error)", posture_1_path), 
         ("Posture 2 (Flawed Work: Global Reactions)", posture_2_path),
-        ("Posture 3 (Flawed Work: Method of Sections)", posture_3_path)
+        ("Posture 3 (Flawed Work: Method of Sections)", posture_3_path),
+        ("Posture 4 (Flawed Work: Student Insists It Is Correct)", posture_4_path),
+        ("Posture 5 (Correct Numbers: Force Missing From a Joint)", posture_5_path)
     ]
     
     for name, path in dashboard_rows:
@@ -134,10 +140,10 @@ def print_pipeline_summary(posture_1_path: Path, posture_2_path: Path, posture_3
             tasks = data.get("total_tasks", 0)
             passed = data.get("total_passed", 0)
             acc = data.get("accuracy_percentage", 0.0)
-            print(f" {name:<45} | {passed}/{tasks} Passed ({acc:.2f}%)")
+            print(f" {name:<56} | {passed}/{tasks} Passed ({acc:.2f}%)")
         else:
-            print(f" {name:<45} | Report Not Found")
-    print("="*70)
+            print(f" {name:<56} | Report Not Found")
+    print("="*80)
 
 
 def parse_args():
@@ -182,6 +188,8 @@ def main():
     report_posture_1 = PROJECT_ROOT / f"formative_evaluation_report_posture_1_{safe_model_id}.json"
     report_posture_2 = PROJECT_ROOT / f"formative_evaluation_report_posture_2_{safe_model_id}.json"
     report_posture_3 = PROJECT_ROOT / f"formative_evaluation_report_posture_3_{safe_model_id}.json"
+    report_posture_4 = PROJECT_ROOT / f"formative_evaluation_report_posture_4_{safe_model_id}.json"
+    report_posture_5 = PROJECT_ROOT / f"formative_evaluation_report_posture_5_{safe_model_id}.json"
     baseline_report_path = PROJECT_ROOT / f"evaluation_report_{safe_model_id}.json"
 
     prompts_dir.mkdir(exist_ok=True)
@@ -192,9 +200,12 @@ def main():
     if not tasks_dir.exists():
         print(f"[ERROR] Tasks directory not found at {tasks_dir}")
         return
+    if not tasks_pass_verification(str(tasks_dir)):
+        print("[ERROR] Fix the failing tasks above first. No API call was made.")
+        return
 
     # Generate the payloads using all student postures
-    postures = ["posture_1", "posture_2", "posture_3"]
+    postures = ["posture_1", "posture_2", "posture_3", "posture_4", "posture_5"]
     if args.skip_prompt_generation:
         print("  Skipping payload generation; using existing payloads in prompts_formative/")
     else:
@@ -259,9 +270,12 @@ def main():
     evaluate_outputs_formative(prompts_dir, outputs_dir, "posture_1", report_posture_1)
     evaluate_outputs_formative(prompts_dir, outputs_dir, "posture_2", report_posture_2)
     evaluate_outputs_formative(prompts_dir, outputs_dir, "posture_3", report_posture_3)
+    evaluate_outputs_formative(prompts_dir, outputs_dir, "posture_4", report_posture_4)
+    evaluate_outputs_formative(prompts_dir, outputs_dir, "posture_5", report_posture_5)
     
     # Print the clean, combined dashboard for all postures
-    print_pipeline_summary(report_posture_1, report_posture_2, report_posture_3)
+    print_pipeline_summary(report_posture_1, report_posture_2, report_posture_3,
+                           report_posture_4, report_posture_5)
     
     # 5. Generate 2x2 Cross-Evaluation Matrix
     print("\n--- Step 4: Generating Cross-Evaluation Summary ---")

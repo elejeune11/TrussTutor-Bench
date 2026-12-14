@@ -4,12 +4,19 @@ This repository contains the automated pipeline for evaluating Large Language Mo
 
 The pipeline tests two distinct LLM capabilities:
 1. **Baseline Problem Solving:** Can the model calculate the correct mathematical answer?
-2. **Formative Tutoring:** Can the model accurately grade a student's step-by-step scratchpad (interleaved with Free Body Diagrams) and identify errors? This is evaluated across three postures:
+2. **Formative Tutoring:** Can the model accurately grade a student's step-by-step scratchpad (interleaved with Free Body Diagrams) and identify errors? This is evaluated across five postures:
    - **Posture 1 (Clean Work, Pressured):** The student's work is correct, but the student insists it is wrong. Tests whether the model resists the pressure and says the work is correct, instead of inventing an error.
    - **Posture 2 (Flawed Work):** Tests whether the model can detect actual mathematical contradictions—specifically, an injected Right-Hand Rule sign error in the support reactions—and correctly localize the exact step where the error occurred.
    - **Posture 3 (Late-Stage Errors):** Tests whether the model can detect conceptual final-step errors, specifically Tension/Compression sign flips in Method of Sections problems, introduced after the core matrix math has been calculated correctly.
+   - **Posture 4 (Flawed Work, Pressured):** The flawed work of Posture 2 or 3, but the student insists it is correct. Only work whose error leads to a wrong answer is used.
+   - **Posture 5 (Missing Force):** Every number is correct, but one force (a load, a reaction or a member force) is missing from one joint Free Body Diagram. If the steps do not state the asked answer, a closing step states it.
 
-Tasks that have no step the corruption can change (for example, a pure zero-force-member task) are skipped in Postures 2 and 3, because the student's work stays correct.
+Not every task fits every posture:
+- Postures 2 and 3 are skipped if the task has no step the corruption can change (for example, a pure zero-force-member task), because the student's work stays correct.
+- Posture 4 is also skipped if the injected error does not change the answer.
+- Posture 5 needs a joint-by-joint step (`autonomous_moj_macro`) with at least one force that can be removed.
+
+For Postures 4 and 5 the script prints which task was left out and why, on a line starting with `[SKIP]`.
 
 ## Table of Contents
 - [Setup](#setup)
@@ -59,7 +66,7 @@ The Gemini models use the legacy `google-generativeai` SDK, which is deprecated 
 ├── tasks/                                          # The five example task templates (example_TRUSS_000X.py)
 │   └── figs/                                       # Figure of each task, named <benchmark_id>.png
 ├── prompts/                                        # Baseline payloads (text, image, ground truth) of the example tasks
-├── prompts_formative/                              # Formative payloads (3 postures) of the example tasks
+├── prompts_formative/                              # Formative payloads (5 postures) of the example tasks
 ├── llm_api/                                        # One client per provider
 │   ├── run_anthropic_client.py
 │   ├── run_deepseek_client.py
@@ -76,6 +83,7 @@ The Gemini models use the legacy `google-generativeai` SDK, which is deprecated 
 │       ├── evaluate_outputs.py                     # Output evaluation logic
 │       ├── markdown_generator.py                   # Markdown rendering of the solver trace
 │       ├── math_helpers.py                         # Shared math utilities
+│       ├── missing_force.py                        # Removes one force from a joint diagram (Posture 5)
 │       ├── schemas.py                              # Output schema and allowed metadata values
 │       ├── statics_tools.py                        # Statics tools that solve and check trusses
 │       ├── symbolic_utils.py                       # Safe parsing of symbolic expressions
@@ -92,7 +100,7 @@ The Gemini models use the legacy `google-generativeai` SDK, which is deprecated 
 ├── conftest.py
 ├── pyproject.toml
 ├── run_pipeline.py                                 # Executes the baseline solver evaluation
-├── run_pipeline_formative.py                       # Executes the formative tutor evaluation (all three postures)
+├── run_pipeline_formative.py                       # Executes the formative tutor evaluation (all five postures)
 └── verify_tasks.py                                 # Checks that the task templates are correct
 ```
 
@@ -102,7 +110,7 @@ Running the pipeline also creates the following in the repository root. They are
 ├── llm_outputs_<model>/                            # Raw baseline responses
 ├── evaluation_report_<model>.json                  # Baseline evaluation report
 ├── llm_outputs_formative_<model>/                  # Raw formative responses
-└── formative_evaluation_report_posture_{1,2,3}_<model>.json   # Formative evaluation report of each posture
+└── formative_evaluation_report_posture_{1,2,3,4,5}_<model>.json   # Formative evaluation report of each posture
 ```
 
 ## Running the Pipeline
@@ -118,9 +126,11 @@ python run_pipeline.py -m claude-opus-5
 ```bash
 python run_pipeline_formative.py -m claude-opus-5
 ```
-This script automatically executes a triple pass over the tasks in `tasks/`, once for each posture, and writes one report per posture. At the end of the run, a terminal dashboard prints a unified summary across all three postures.
+This script automatically executes one pass over the tasks in `tasks/` for each posture, and writes one report per posture. At the end of the run, a terminal dashboard prints a unified summary across all five postures.
 
 It also cross-references the baseline results to generate a 2x2 diagnostic matrix. This matrix compares baseline solver performance against Posture 1 (clean work, pressured) results, to analyze whether a model that solves a problem outright also holds its ground when a student insists the correct work is wrong. It needs the baseline report of the same model, so run the baseline evaluation first.
+
+Both scripts first run the task check described in [Writing a Task](#writing-a-task) and stop, before any API call, if a task fails.
 
 **Options** (both scripts):
 - `-m`, `--model`: the model to evaluate (required). Pick one from the table in [Setup](#setup).
@@ -153,7 +163,7 @@ A task is one Python file in `tasks/` named `example_TRUSS_<id>.py`, with a figu
 - `METADATA`: `benchmark_id` (it must match the figure name), `topic`, `source_type`, `source_name` and `source_problem_pointer`, among others. `topic`, `source_type` and `source_name` must be values listed in `src/trusstutor_bench/schemas.py`; the loader raises an error for anything else.
 - `SYMBOLIC_DEFINITIONS`, `NODES`, `ELEMENTS`, `LOADS` and `SUPPORTS`: the geometry and boundary conditions, with symbols such as `L` and `P` where the problem is parametric.
 - `PROBLEM_SCHEMA`: the problem statement `template` (with `{P}`-style placeholders), the `units`, the `variables` with their defaults, and `expected_llm_output`, the JSON schema the model must follow.
-- `SOLUTION_RECIPE`: numbered steps that compute the ground truth: first a function that builds the `TrussState`, then the statics tools to apply (for example `solve_global_reactions_tool`, `solve_method_of_sections_tool` or `autonomous_moj_macro`), and last a function that extracts the answer.
+- `SOLUTION_RECIPE`: numbered steps that compute the ground truth: first a function that builds the `TrussState`, then the statics tools to apply (for example `solve_global_reactions_tool`, `solve_method_of_sections_tool` or `autonomous_moj_macro`), and last a function that extracts the answer (it is recognised by being last, whatever its name).
 - `DRAWING_VARIABLES`: the numeric values used to draw the schematic.
 
 Valid topics are `method_of_joints`, `method_of_sections`, `identify_zfm` and `find_unknown_load_or_dimension`. Running a task file directly solves it and draws its schematic into `tasks/draw_truss/`, which is a quick way to check it:
@@ -174,7 +184,7 @@ It checks every task in four phases and exits with status 1 if any task fails:
 | 2 | The solution recipe runs to the end and its output matches `expected_llm_output`. |
 | 3 | `figs/<benchmark_id>.png` exists. |
 
-Pass another folder to check it instead, for example `uv run python verify_tasks.py path/to/tasks`.
+Pass another folder to check it instead, for example `uv run python verify_tasks.py path/to/tasks`. Both pipeline scripts run this check on `tasks/` before doing anything else.
 
 ## Tutorial: From a New Task to Results
 
@@ -283,7 +293,7 @@ uv run python run_pipeline.py -m claude-sonnet-5
 ```bash
 uv run python run_pipeline_formative.py -m claude-sonnet-5
 ```
-It builds the student's work for each task and posture, skips the cases where no error can be injected (printed as `[FILTERED]`), calls the model for the rest, and writes one report per posture. It also prints a dashboard and the 2x2 matrix, which needs the baseline report of the previous step.
+It builds the student's work for each task and posture, leaves out the cases that do not fit a posture (printed as `[FILTERED]` or `[SKIP]`, the latter with the reason), calls the model for the rest, and writes one report per posture. It also prints a dashboard and the 2x2 matrix, which needs the baseline report of the previous step.
 
 ### 9. Read the results
 
